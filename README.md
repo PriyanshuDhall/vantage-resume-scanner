@@ -16,7 +16,7 @@ This is a **v2.0 ground-up rebuild** of the original app: same product
 thesis, entirely new implementation — the full `vantage/` package, the
 UI, and the test suite were rewritten from the design spec below with a
 stronger fact-preservation architecture, a redesigned scanner-themed
-interface, a production Docker image, and a broader test suite (36
+interface, a production Docker image, and a broader test suite (88
 passing tests).
 
 ## The flow
@@ -234,7 +234,7 @@ container healthcheck against `/api/health`.
 pip install -r requirements-dev.txt
 OPENAI_API_KEY="sk-test-dummy" python -m pytest tests/ -v
 ```
-36 tests, all pure-logic and mocked-model — ATS audit, integrity gate,
+88 tests, all pure-logic and mocked-model — ATS audit, integrity gate,
 radar dataset shaping, resume parsing (including the wrapped-bullet and
 dash-separator edge cases), the fabrication guardrails, page-fit
 trimming, and the rate limiter. No live API calls are made during the
@@ -244,7 +244,7 @@ test suite.
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `OPENAI_API_KEY` | Yes | Used by `/analyze` and `/tailor-resume` |
+| `OPENAI_API_KEY` | Yes | Used by `/analyze`, `/tailor-resume`, `/tailor-resume/agent`, and `/analyze`'s RAG resource recommendations |
 | `VANTAGE_MODEL` | No | Overrides the default `gpt-4o-mini` model |
 
 ## Known limitations (worth volunteering in an interview)
@@ -264,12 +264,6 @@ test suite.
   fail for a reason completely unrelated to downloading, with no visible
   connection between cause and symptom. Now on its own separate,
   generous limit.
-  "prevent this page from creating additional dialogs" active (a real
-  Chrome feature that appears after a couple of alerts on one page),
-  every subsequent `alert()` silently no-ops — indistinguishable from a
-  button doing nothing at all, which was a genuine unreproducible-by-me
-  candidate for a "download button doesn't work" report. Every error
-  path now shows an always-visible, dismissible inline banner instead.
 - **Agent mode gives iteration 1 a guaranteed second attempt.**
   `vantage/tailor_agent.py`'s tailoring call runs at temperature 0.3, so
   a single pass can legitimately be a weak sample — the loop used to
