@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Vantage — Score. Diagnose. Apply.</title>
+<meta name="description" content="Vantage scores your resume against a job description, diagnoses the real gaps, and either tailors a genuine single-page resume or tells you honestly what to build first.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+<div class="scan-grain" aria-hidden="true"></div>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <svg class="brand-mark" width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true">
+        <rect x="2" y="2" width="22" height="22" rx="3" stroke="currentColor" stroke-width="1.6"/>
+        <line x1="2" y1="9.5" x2="24" y2="9.5" stroke="currentColor" stroke-width="1.2" opacity="0.55"/>
+        <line x1="6" y1="14.5" x2="20" y2="14.5" stroke="currentColor" stroke-width="1.2" opacity="0.85"/>
+        <line x1="9" y1="19" x2="17" y2="19" stroke="currentColor" stroke-width="1.2"/>
+      </svg>
+      <span class="brand-name">Vantage</span>
+    </div>
+    <div class="topbar-tagline">Score → Diagnose → Apply</div>
+  </div>
+</header>
+
+<main>
+
+  <!-- ============================= HERO / SCAN BED ============================= -->
+  <section class="scan-bed" id="scan-bed">
+    <div class="scan-bed-intro">
+      <p class="eyebrow">Fresher &amp; early-career fit, read honestly</p>
+      <h1 class="hero-title">Put your resume<br><em>on the bed.</em></h1>
+      <p class="hero-sub">
+        Vantage doesn't just score a match. It tells you the truth about
+        whether a tailored resume would be a fair repositioning of your
+        real experience — or just dressing up the wrong candidate. One
+        clear story, no false confidence.
+      </p>
+    </div>
+
+    <form id="scan-form" class="scan-tray" autocomplete="off">
+      <div class="tray-pane">
+        <label for="resume-input" class="tray-label">
+          <span class="tray-index">01</span> Your resume
+        </label>
+        <div class="upload-row">
+          <button type="button" class="btn-upload" id="upload-pdf-btn">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2V10M8 10L5 7M8 10L11 7M3 13H13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Upload PDF resume</span>
+          </button>
+          <input type="file" id="pdf-file-input" accept=".pdf" hidden>
+          <span class="upload-status" id="upload-status"></span>
+        </div>
+        <textarea id="resume-input" class="tray-input" placeholder="Paste your resume as plain text — headings like Experience, Education, Skills, Projects… or upload a PDF above." spellcheck="false"></textarea>
+        <div class="tray-meta"><span id="resume-count">0</span> words</div>
+      </div>
+
+      <div class="tray-divider" aria-hidden="true">
+        <div class="tray-divider-line"></div>
+      </div>
+
+      <div class="tray-pane">
+        <label for="jd-input" class="tray-label">
+          <span class="tray-index">02</span> Job description
+        </label>
+        <textarea id="jd-input" class="tray-input" placeholder="Paste the job description you're targeting…" spellcheck="false"></textarea>
+        <div class="tray-meta"><span id="jd-count">0</span> words</div>
+      </div>
+
+      <div class="tray-action">
+        <button type="submit" class="btn-scan" id="scan-btn">
+          <span class="btn-scan-label">Run compatibility scan</span>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8H13M13 8L9 4M13 8L9 12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <p class="tray-error" id="form-error" role="alert" hidden></p>
+      </div>
+    </form>
+  </section>
+
+  <!-- ============================= SCANNING STATE ============================= -->
+  <section class="scanning-state" id="scanning-state" hidden>
+    <div class="scanline-track"><div class="scanline"></div></div>
+    <p class="scanning-label" id="scanning-label">Reading resume structure…</p>
+  </section>
+
+  <!-- ============================= RESULTS ============================= -->
+  <section class="results" id="results" hidden>
+
+    <div class="results-grid">
+
+      <!-- Score dial -->
+      <div class="panel panel-score">
+        <h2 class="panel-title">Match score</h2>
+        <div class="dial-wrap">
+          <svg viewBox="0 0 200 120" class="dial-svg" id="dial-svg">
+            <path d="M 20 100 A 80 80 0 0 1 180 100" fill="none" stroke="var(--line-quiet)" stroke-width="12" stroke-linecap="round"/>
+            <path id="dial-fill" d="M 20 100 A 80 80 0 0 1 180 100" fill="none" stroke="var(--brass)" stroke-width="12" stroke-linecap="round" stroke-dasharray="251.2" stroke-dashoffset="251.2"/>
+          </svg>
+          <div class="dial-number"><span id="score-number">0</span><span class="dial-unit">/100</span></div>
+        </div>
+        <p class="dial-role" id="role-title"></p>
+        <p class="dial-breakdown" id="dial-breakdown"></p>
+        <button class="dial-explain-toggle" id="dial-explain-toggle" type="button">What do these numbers mean?</button>
+        <div class="dial-explain" id="dial-explain" hidden>
+          <p><strong>LLM judgment</strong> — an AI reads your resume and the JD holistically and estimates overall fit, the way a recruiter skimming it would.</p>
+          <p><strong>Keyword overlap</strong> — a plain, deterministic check: does your resume literally contain the JD's specific words (tool names, technologies)? This is closer to how an ATS actually filters resumes before a human ever sees them.</p>
+          <p>Your final score blends both, because a resume can "feel" like a good fit without containing the literal words an ATS is scanning for — and that gap is exactly what tailoring can help close.</p>
+        </div>
+        <div class="gate-chip" id="gate-chip"></div>
+      </div>
+
+      <!-- Radar -->
+      <div class="panel panel-radar">
+        <h2 class="panel-title">Coverage by category</h2>
+        <div id="radar-mount"></div>
+      </div>
+
+      <!-- ATS -->
+      <div class="panel panel-ats">
+        <h2 class="panel-title">ATS compatibility <span class="ats-score" id="ats-score-inline"></span></h2>
+        <ul class="ats-list" id="ats-list"></ul>
+      </div>
+
+      <!-- Summary -->
+      <div class="panel panel-summary">
+        <h2 class="panel-title">Honest read</h2>
+        <p class="summary-text" id="summary-text"></p>
+        <div class="skills-row">
+          <div>
+            <span class="skills-label matched-label">Matched</span>
+            <div class="chip-row" id="matched-skills"></div>
+          </div>
+          <div>
+            <span class="skills-label missing-label">Missing</span>
+            <div class="chip-row" id="missing-skills"></div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Branch: insufficient -->
+    <div class="gap-panel" id="gap-panel" hidden>
+      <div class="gap-panel-inner">
+        <p class="eyebrow gap-eyebrow">Below the tailoring threshold</p>
+        <h3 class="gap-heading">Not enough real overlap to tailor honestly — here's what to build first.</h3>
+        <p class="gap-reason" id="gap-reason"></p>
+        <div class="gap-project" id="gap-project-block" hidden>
+          <h4>Suggested project</h4>
+          <p id="gap-project-text"></p>
+          <div class="resource-links" id="gap-resources"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Branch: sufficient -->
+    <div class="tailor-panel" id="tailor-panel" hidden>
+      <div class="tailor-panel-header">
+        <div>
+          <p class="eyebrow gap-eyebrow">At or above threshold</p>
+          <h3 class="gap-heading">A genuine tailor is possible.</h3>
+        </div>
+        <button class="btn-tailor" id="tailor-btn">
+          <span>Generate tailored resume</span>
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2V14M2 8H14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+
+      <div class="tailor-output" id="tailor-output" hidden>
+
+        <div class="banner banner-warn" id="fabrication-banner" hidden></div>
+        <div class="banner banner-warn" id="pagefit-banner" hidden></div>
+
+        <div class="tailor-columns">
+          <div class="paper-wrap">
+            <div class="paper" id="resume-paper"></div>
+            <button class="btn-download" id="download-btn">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2V10M8 10L5 7M8 10L11 7M3 13H13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Download single-page PDF</span>
+            </button>
+            <button class="btn-recheck" id="recheck-btn">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13 8A5 5 0 1 1 11.5 4.3M13 2V5H10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Re-check compatibility of this tailored version</span>
+            </button>
+            <button class="btn-copy" id="copy-btn">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="1.5" stroke="currentColor" stroke-width="1.3"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2H3.5A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5" stroke="currentColor" stroke-width="1.3"/></svg>
+              <span>Copy as plain text</span>
+            </button>
+            <div class="compare-panel" id="compare-panel" hidden></div>
+          </div>
+
+          <div class="extraction-wrap">
+            <button class="extraction-toggle" id="extraction-toggle">
+              <span>Source-of-truth extraction (JSON)</span>
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true" id="extraction-caret"><path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <pre class="extraction-json" id="extraction-json" hidden></pre>
+
+            <h4 class="redline-heading">What changed</h4>
+            <div class="redline-list" id="redline-list"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </section>
+
+</main>
+
+<footer class="site-footer">
+  <p>Vantage doesn't invent facts. Every kept word traces back to your original resume.</p>
+</footer>
+
+<script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>
