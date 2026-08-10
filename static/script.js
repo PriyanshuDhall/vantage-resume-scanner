@@ -97,6 +97,27 @@
     }[c]));
   }
 
+  // Never rely on window.alert() for errors — if the person's browser
+  // has "prevent this page from creating additional dialogs" active
+  // (which Chrome offers after a couple of alerts on the same page),
+  // every subsequent alert() silently no-ops. That's indistinguishable
+  // from "nothing happens" and was a real, unreproducible-by-me
+  // candidate for a reported "download button doesn't work" bug — an
+  // always-visible inline banner can't be silenced that way.
+  function showActionError(message) {
+    const banner = $("#action-error-banner");
+    if (!banner) { console.error(message); return; }
+    banner.innerHTML = `<span>${escapeHtml(message)}</span><button type="button" aria-label="Dismiss">&times;</button>`;
+    banner.hidden = false;
+    banner.querySelector("button").addEventListener("click", () => { banner.hidden = true; });
+    banner.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  function clearActionError() {
+    const banner = $("#action-error-banner");
+    if (banner) banner.hidden = true;
+  }
+
   async function postJson(url, payload) {
     const res = await fetch(url, {
       method: "POST",
@@ -190,10 +211,19 @@
         const linksWrap = $("#gap-resources");
         linksWrap.innerHTML = "";
         (data.gap_resources || []).forEach((r) => {
+          const item = document.createElement("div");
+          item.className = "resource-item";
           const a = document.createElement("a");
           a.href = r.url; a.target = "_blank"; a.rel = "noopener noreferrer";
           a.className = "resource-link"; a.textContent = r.label;
-          linksWrap.appendChild(a);
+          item.appendChild(a);
+          if (r.note) {
+            const note = document.createElement("p");
+            note.className = "resource-note";
+            note.textContent = r.note;
+            item.appendChild(note);
+          }
+          linksWrap.appendChild(item);
         });
       }
     } else {
@@ -332,6 +362,7 @@
   $("#tailor-btn").addEventListener("click", async () => {
     const btn = $("#tailor-btn");
     btn.disabled = true;
+    clearActionError();
     const originalLabel = btn.innerHTML;
     btn.innerHTML = "<span>Tailoring…</span>";
     try {
@@ -344,15 +375,77 @@
         return;
       }
       lastTailored = data;
+      $("#agent-trace-panel").hidden = true;
       renderTailored(data);
       $("#tailor-output").hidden = false;
+      // Auto-run the compatibility re-check right away instead of making
+      // this a separate manual click — the single-pass flow otherwise
+      // never shows a post-tailor score at all, unlike agent mode, which
+      // was a real, confusing inconsistency between the two paths.
+      await runRecheck({ silent: true });
     } catch (err) {
-      alert(err.message || "Could not generate a tailored resume right now.");
+      showActionError(err.message || "Could not generate a tailored resume right now.");
     } finally {
       btn.disabled = false;
       btn.innerHTML = originalLabel;
     }
   });
+
+  $("#agent-btn").addEventListener("click", async () => {
+    const btn = $("#agent-btn");
+    btn.disabled = true;
+    clearActionError();
+    const originalLabel = btn.innerHTML;
+    btn.innerHTML = "<span>Running agent\u2026</span>";
+    try {
+      const data = await postJson("/tailor-resume/agent", { resume: lastResumeText, job_description: lastJdText });
+      if (!data.sufficient) {
+        $("#tailor-panel").hidden = true;
+        $("#gap-panel").hidden = false;
+        $("#gap-reason").textContent = (data.integrity && data.integrity.reason) || "";
+        return;
+      }
+      lastTailored = data;
+      renderTailored(data);
+      renderAgentTrace(data.agent_trace || [], data.final_score);
+      $("#tailor-output").hidden = false;
+    } catch (err) {
+      showActionError(err.message || "Could not run the tailoring agent right now.");
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = originalLabel;
+    }
+  });
+
+  function renderAgentTrace(trace, finalScore) {
+    const panel = $("#agent-trace-panel");
+    if (!trace.length) { panel.hidden = true; return; }
+
+    const rows = trace.map((step) => {
+      const deltaClass = step.delta > 0 ? "up" : "flat";
+      const deltaSign = step.delta > 0 ? "+" : "";
+      const decisionLabel = {
+        continuing: "Continuing",
+        stopped_diminishing_returns: "Stopped \u2014 diminishing returns",
+        stopped_max_iterations: "Stopped \u2014 max iterations",
+        stopped_on_error: "Stopped \u2014 error",
+      }[step.decision] || step.decision;
+      const decisionClass = step.decision === "continuing" ? "continuing" : "";
+      return `
+        <div class="agent-trace-step">
+          <span class="agent-trace-iter">Pass ${step.iteration}</span>
+          <span class="agent-trace-scores">${step.score_before} \u2192 ${step.score_after}</span>
+          <span class="agent-trace-delta ${deltaClass}">${deltaSign}${step.delta} pts</span>
+          <span class="agent-trace-decision ${decisionClass}">${escapeHtml(decisionLabel)}</span>
+        </div>`;
+    }).join("");
+
+    panel.innerHTML = `
+      <p class="agent-trace-heading">Agent trace \u2014 ${trace.length} pass${trace.length === 1 ? "" : "es"}, final score ${finalScore}</p>
+      ${rows}
+    `;
+    panel.hidden = false;
+  }
 
   function renderTailored(data) {
     const t = data.tailored;
@@ -418,6 +511,18 @@
     if (t.sections.Skills && t.sections.Skills.length) {
       html += `<h4 class="p-heading">Skills</h4><p class="p-skills">${escapeHtml(t.sections.Skills.join(", "))}</p>`;
     }
+
+    // Any other section (Certifications, Achievements, Publications,
+    // Leadership, etc.) — previously omitted from the preview entirely,
+    // which hid the fact that it had also been dropped from the actual
+    // tailored output. See resume_tailor.py's KNOWN_SECTIONS carry-through.
+    const knownSections = new Set(["Summary", "Experience", "Projects", "Education", "Skills"]);
+    Object.keys(t.sections).forEach((key) => {
+      const value = t.sections[key];
+      if (knownSections.has(key) || !Array.isArray(value) || !value.length) return;
+      html += `<h4 class="p-heading">${escapeHtml(key)}</h4><ul class="p-bullets">` +
+        value.map((line) => `<li>${escapeHtml(String(line))}</li>`).join("") + `</ul>`;
+    });
 
     return html;
   }
@@ -493,27 +598,46 @@
     if (t.sections.Skills && t.sections.Skills.length) {
       lines.push("Skills");
       lines.push(t.sections.Skills.join(", "));
+      lines.push("");
     }
-    return lines.join("\n");
+    // Any other section (Certifications, Achievements, etc.) — omitting
+    // these here would make the "re-check compatibility" score look
+    // artificially fine even after fixing the actual drop bug, since
+    // this text is what gets re-scored. See resume_tailor.py's
+    // KNOWN_SECTIONS carry-through for the underlying fix.
+    const knownSections = new Set(["Summary", "Experience", "Projects", "Education", "Skills"]);
+    Object.keys(t.sections).forEach((key) => {
+      const value = t.sections[key];
+      if (knownSections.has(key) || !Array.isArray(value) || !value.length) return;
+      lines.push(key);
+      value.forEach((line) => lines.push(`- ${line}`));
+      lines.push("");
+    });
+    return lines.join("\n").trim();
   }
 
-  $("#recheck-btn").addEventListener("click", async () => {
+  $("#recheck-btn").addEventListener("click", () => runRecheck({ silent: false }));
+
+  async function runRecheck({ silent }) {
     if (!lastTailored) return;
     const btn = $("#recheck-btn");
-    btn.disabled = true;
+    if (!silent) { btn.disabled = true; clearActionError(); }
     const originalLabel = btn.innerHTML;
-    btn.innerHTML = "<span>Re-scanning tailored version…</span>";
+    if (!silent) btn.innerHTML = "<span>Re-scanning tailored version…</span>";
     try {
       const tailoredText = tailoredToPlainText(lastTailored.tailored);
       const fresh = await postJson("/analyze", { resume: tailoredText, job_description: lastJdText });
       renderCompare(lastAnalysis, fresh);
     } catch (err) {
-      alert(err.message || "Could not re-check the tailored resume.");
+      // On the automatic silent run, a failure here just means the score
+      // comparison doesn't appear — the tailored resume itself is still
+      // fully usable, so this shouldn't interrupt the person with an
+      // error for something that isn't blocking.
+      if (!silent) showActionError(err.message || "Could not re-check the tailored resume.");
     } finally {
-      btn.disabled = false;
-      btn.innerHTML = originalLabel;
+      if (!silent) { btn.disabled = false; btn.innerHTML = originalLabel; }
     }
-  });
+  }
 
   function renderCompare(before, after) {
     const panel = $("#compare-panel");
@@ -566,6 +690,7 @@
   $("#copy-btn").addEventListener("click", async () => {
     if (!lastTailored) return;
     const btn = $("#copy-btn");
+    clearActionError();
     try {
       await navigator.clipboard.writeText(tailoredToPlainText(lastTailored.tailored));
       btn.classList.add("copied");
@@ -574,7 +699,7 @@
       label.textContent = "Copied!";
       setTimeout(() => { btn.classList.remove("copied"); label.textContent = original; }, 1600);
     } catch (err) {
-      alert("Could not copy to clipboard — your browser may be blocking it.");
+      showActionError("Could not copy to clipboard — your browser may be blocking it.");
     }
   });
 
@@ -582,6 +707,7 @@
     if (!lastTailored) return;
     const btn = $("#download-btn");
     btn.disabled = true;
+    clearActionError();
     try {
       const res = await fetch("/tailor-resume/pdf", {
         method: "POST",
@@ -608,7 +734,7 @@
       a.remove();
       URL.revokeObjectURL(url);
     } catch (err) {
-      alert(err.message || "Could not download the PDF.");
+      showActionError(err.message || "Could not download the PDF.");
     } finally {
       btn.disabled = false;
     }

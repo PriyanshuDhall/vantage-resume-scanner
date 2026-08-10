@@ -60,6 +60,56 @@ Fraunces (display) with Inter (UI text) and IBM Plex Mono (data readouts,
 JSON extraction panel, ATS checklist) — the mono face does double duty as
 the "scanner terminal" register for anything measured or extracted.
 
+## Architecture: an actual agent, not just an LLM call wearing the label
+
+`vantage/tailor_agent.py` is offered as an opt-in "agent mode" alongside
+the single-pass `/tailor-resume` endpoint. What makes it a genuine agent
+rather than a pipeline: it **observes the result of its own previous
+action and decides whether to act again** — tailor, re-score the result,
+and if the score improved by enough to be worth another paid pass (and
+the iteration cap hasn't been hit), tailor again, feeding the improved
+version back in as the new starting point. Up to 3 passes.
+
+The decide step is deliberately **not** another LLM call — it's plain
+Python comparing a score delta to a threshold and an iteration count to
+a cap. Asking the model "should I keep going?" would make the stopping
+behavior non-deterministic and untestable; keeping it as ordinary
+comparisons means the exact stopping point can be asserted in a test
+(see `tests/test_tailor_agent.py`), the same "decisions belong in code,
+not prompts" philosophy `integrity_gate.py` already applies elsewhere.
+
+Every iteration still runs through `resume_tailor.py`'s full guardrail
+chain unmodified — this module orchestrates calls to already-safe
+primitives, it doesn't bypass or duplicate any of them. Real cost
+tradeoff, stated plainly: a 2-iteration run makes 5 API calls versus 2
+for the single-pass endpoint, which is why it's opt-in rather than the
+default.
+
+## Architecture: RAG for skill-gap resources, not just for show
+
+When your score doesn't clear the tailoring threshold, Vantage suggests
+verified learning resources to close the gap. This is genuinely
+Retrieval-Augmented Generation, not a keyword-matching dict wearing a
+buzzword: `vantage/resource_rag.py` embeds a small hand-curated corpus of
+real, verified resources, retrieves the top matches for your specific
+gap via cosine similarity over the *missing skills and suggested project
+idea* (not brittle substring matching — "React Native experience" and
+"mobile app development" retrieve the same resource despite sharing no
+keyword), and asks the model to write one grounded sentence per resource
+explaining why it's relevant. The model is never asked to supply a URL —
+every link in the output traces back to the fixed corpus, never to model
+generation, which is the same "don't let the model invent facts"
+philosophy the resume tailoring enforces elsewhere in this codebase,
+applied to a different failure mode (hallucinated/broken links instead
+of hallucinated resume content).
+
+Deliberately **not** framed as an "agent": both LLM calls in this
+codebase (fit scoring, resume tailoring) and the RAG pipeline above are
+single-shot — request in, structured response out, no multi-step
+autonomous planning loop, no the-model-decides-what-tool-to-call-next
+behavior. Calling this an "agent" would be an inaccurate claim about the
+architecture, not just a marketing choice.
+
 ## Architecture: fact-preservation enforced in code, not just prompted
 
 Prompt instructions like "never fabricate" are necessary but not
@@ -88,6 +138,22 @@ structurally hard, not just discouraged:
 - **If the OpenAI call fails outright** (rate limit, outage, bad key),
   tailoring falls back to the original, untouched content rather than
   crashing or guessing.
+- **Every parsed section is carried through, not just five hardcoded
+  ones.** Root cause of a repeatedly reported bug ("tailored resume
+  scores lower than the original, every time"): any section beyond
+  Experience/Projects/Education/Skills/Summary — Certifications,
+  Achievements, Publications, Leadership, anything with a custom
+  heading — was being silently dropped from the tailored output
+  entirely. Not reworded, not kept — just gone. For a resume with a
+  real Certifications section, that's a far bigger content loss than
+  any bullet wording change, and no per-bullet or per-skills
+  no-regression guardrail could catch it, because they never saw
+  content that was never copied into the tailored output to begin
+  with. Fixed by carrying every non-standard section through verbatim,
+  and — just as importantly — updating every consumer of the tailored
+  data (the safety-net comparison, the PDF renderer, the browser paper
+  preview, and the page-fit line estimate) so none of them had the
+  same blind spot independently.
 
 ## The parser: built for messily-copy-pasted resumes, not synthetic ones
 
@@ -125,6 +191,8 @@ vantage-app/
 │   ├── integrity_gate.py        # Pure decision function: tailor or suggest?
 │   ├── resume_parser.py         # Parses resume into sections; isolates immutable facts
 │   ├── pdf_extract.py           # PDF-upload text extraction (pypdf, no OCR)
+│   ├── resource_rag.py          # RAG: embeddings + retrieval + grounded generation for gap resources
+│   ├── tailor_agent.py          # Iterative tailor-and-rescore agent (opt-in "agent mode")
 │   ├── fabrication_check.py     # Whitelist-based summary fact-checking
 │   ├── resume_tailor.py         # LLM rewrite + fabrication-guardrail validation
 │   ├── page_fit.py              # Single-page estimation + relevance-based trimming
@@ -180,6 +248,44 @@ test suite.
 | `VANTAGE_MODEL` | No | Overrides the default `gpt-4o-mini` model |
 
 ## Known limitations (worth volunteering in an interview)
+
+- **Never rely on `alert()` for error feedback.** If a browser has
+  "prevent this page from creating additional dialogs" active (a real
+  Chrome feature that appears after a couple of alerts on one page),
+  every subsequent `alert()` silently no-ops — indistinguishable from a
+  button doing nothing at all, which was a genuine unreproducible-by-me
+  candidate for a "download button doesn't work" report. Every error
+  path now shows an always-visible, dismissible inline banner instead.
+- **PDF export no longer shares a rate-limit budget with tailoring.**
+  `/tailor-resume/pdf` previously used the same limiter as
+  `/tailor-resume`, even though PDF export makes zero OpenAI calls — it's
+  pure local `fpdf2` rendering. That meant testing a few tailoring
+  attempts could exhaust the shared budget and make the download button
+  fail for a reason completely unrelated to downloading, with no visible
+  connection between cause and symptom. Now on its own separate,
+  generous limit.
+  "prevent this page from creating additional dialogs" active (a real
+  Chrome feature that appears after a couple of alerts on one page),
+  every subsequent `alert()` silently no-ops — indistinguishable from a
+  button doing nothing at all, which was a genuine unreproducible-by-me
+  candidate for a "download button doesn't work" report. Every error
+  path now shows an always-visible, dismissible inline banner instead.
+- **Agent mode gives iteration 1 a guaranteed second attempt.**
+  `vantage/tailor_agent.py`'s tailoring call runs at temperature 0.3, so
+  a single pass can legitimately be a weak sample — the loop used to
+  treat one low-delta pass as "diminishing returns" and stop immediately,
+  even when a second attempt (or the single-pass endpoint's own separate
+  LLM sample) reliably found several more points of real improvement.
+  Fixed: iteration 1 always continues to iteration 2 regardless of its
+  own delta; the "stop if it's not worth it" check only applies from
+  iteration 2 onward.
+- **Single-pass tailoring now auto-shows its own before/after score.**
+  Previously "Generate tailored resume" produced content with no score
+  at all unless you separately clicked "Re-check compatibility" — a real
+  UX inconsistency versus agent mode, which always showed its trace
+  automatically. The re-check now runs automatically right after
+  single-pass tailoring completes; the manual button still exists for
+  re-verifying again later.
 
 - **The fabrication-check whitelist is heuristic** (capitalized-word runs
   + 4-digit years), not true named-entity recognition — deliberately

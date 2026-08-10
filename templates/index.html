@@ -170,19 +170,26 @@
           <span>Generate tailored resume</span>
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2V14M2 8H14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
         </button>
+        <button class="btn-agent" id="agent-btn">
+          <span>Run tailoring agent (iterative)</span>
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13 8A5 5 0 1 1 11.5 4.3M13 2V5H10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
       </div>
+      <p class="agent-hint">Agent mode tailors, re-scores its own output, and repeats up to 3 times if it's still improving — more API calls, but a genuinely iterative pass instead of one shot.</p>
+      <div class="banner banner-error" id="action-error-banner" hidden></div>
 
       <div class="tailor-output" id="tailor-output" hidden>
 
         <div class="banner banner-warn" id="fabrication-banner" hidden></div>
         <div class="banner banner-warn" id="pagefit-banner" hidden></div>
+        <div class="agent-trace-panel" id="agent-trace-panel" hidden></div>
 
         <div class="tailor-columns">
           <div class="paper-wrap">
             <div class="paper" id="resume-paper"></div>
             <button class="btn-download" id="download-btn">
               <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2V10M8 10L5 7M8 10L11 7M3 13H13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span>Download single-page PDF</span>
+              <span>Download</span>
             </button>
             <button class="btn-recheck" id="recheck-btn">
               <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13 8A5 5 0 1 1 11.5 4.3M13 2V5H10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>

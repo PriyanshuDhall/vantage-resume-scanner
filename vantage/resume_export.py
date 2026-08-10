@@ -154,5 +154,21 @@ def build_single_page_resume_pdf(tailored: dict) -> bytes:
         heading("Skills")
         pdf.set_font("Helvetica", "", BODY_SIZE)
         pdf.multi_cell(0, 5, _normalize_unicode(", ".join(skills)), align="L")
+        pdf.ln(2)
+
+    # Any other section (Certifications, Achievements, Publications,
+    # Leadership, etc.) — previously silently omitted from the PDF
+    # entirely, which was the real cause of a reported scoring-
+    # regression bug: real, JD-relevant content (an AWS certification,
+    # for instance) just never made it into the downloadable resume.
+    known_sections = {"Header", "Summary", "Experience", "Projects", "Education", "Skills"}
+    for key, value in sections.items():
+        if key in known_sections or not isinstance(value, list) or not value:
+            continue
+        heading(key)
+        pdf.set_font("Helvetica", "", BODY_SIZE)
+        for line in value:
+            pdf.multi_cell(0, 4.8, f"- {_normalize_unicode(str(line))}", align="L")
+        pdf.ln(1)
 
     return bytes(pdf.output())

@@ -265,3 +265,56 @@ Python, FastAPI, Docker, SQL
 def _sections_to_plain_text_for_test(result):
     from vantage.resume_tailor import _sections_to_plain_text
     return _sections_to_plain_text(result["header_lines"], result["sections"])
+
+
+def test_extra_sections_carried_through_not_dropped():
+    """Regression test for the actual root cause behind a repeatedly
+    reported bug ("tailored score always lower than original"): any
+    section beyond Experience/Projects/Education/Skills/Summary
+    (Certifications, Achievements, Publications, Leadership, etc.) was
+    being silently dropped from the tailored output entirely — not
+    reworded, not kept, just gone. That's a far bigger content loss
+    than any bullet wording change, and the per-bullet/per-skills
+    no-regression guardrails couldn't catch it because they never saw
+    content that was never copied into merged_sections to begin with."""
+    resume = """
+Aman Dangi
+aman@example.com
+
+Experience
+Software Developer -- Butterfly Infotech
+2026 -- Present
+- Built internal tools using Python.
+
+Certifications
+AWS Certified Cloud Practitioner - Amazon Web Services
+
+Education
+MCA -- NorthCap University
+2024 -- 2026
+GPA: 7.4
+
+Skills
+Python
+"""
+    jd = "Looking for a developer with AWS certification experience."
+    payload = {"bullets": [], "skills": ["Python"], "summary": ""}
+    with patch("vantage.resume_tailor._call_model", return_value=payload):
+        result = tailor_resume(resume, jd)
+
+    assert "Certifications" in result["sections"]
+    assert any("AWS Certified" in line for line in result["sections"]["Certifications"])
+
+
+def test_plain_text_serializer_includes_extra_sections():
+    """The safety-net comparison and the PDF/preview all depend on this
+    serializer — if it silently excluded extra sections, the whole
+    fix above would be invisible to every downstream consumer."""
+    from vantage.resume_tailor import _sections_to_plain_text
+    sections = {
+        "Experience": [], "Projects": [], "Education": [], "Skills": ["Python"],
+        "Summary": "", "Certifications": ["AWS Certified Cloud Practitioner"],
+    }
+    text = _sections_to_plain_text(["Aman Dangi"], sections)
+    assert "Certifications" in text
+    assert "AWS Certified Cloud Practitioner" in text

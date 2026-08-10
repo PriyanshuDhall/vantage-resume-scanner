@@ -155,7 +155,15 @@ def _sections_to_plain_text(header_lines, sections) -> str:
     /analyze would score anything else. Mirrors tailoredToPlainText() in
     static/script.js — kept in sync deliberately so the "re-check
     compatibility" button in the UI and this internal safety check are
-    measuring the same thing."""
+    measuring the same thing.
+
+    Includes any "extra" sections (Certifications, Achievements, etc.)
+    beyond the five known types — see the KNOWN_SECTIONS carry-through
+    in tailor_resume() for why dropping these was the real cause of a
+    reported scoring-regression bug. If this serializer silently
+    excluded them, the safety net's own before/after comparison would
+    still be blind to their loss even after the carry-through fix."""
+    KNOWN_SECTIONS = ("Experience", "Projects", "Education", "Skills", "Summary")
     lines = list(header_lines) + [""]
     if sections.get("Summary"):
         lines += ["Summary", sections["Summary"], ""]
@@ -178,8 +186,15 @@ def _sections_to_plain_text(header_lines, sections) -> str:
             lines.append(f"{title} {e.get('dates', '')}{gpa}".strip())
         lines.append("")
     if sections.get("Skills"):
-        lines += ["Skills", ", ".join(sections["Skills"])]
-    return "\n".join(lines)
+        lines += ["Skills", ", ".join(sections["Skills"]), ""]
+    for key, value in sections.items():
+        if key in KNOWN_SECTIONS or not isinstance(value, list):
+            continue
+        lines.append(key)
+        for line in value:
+            lines.append(str(line))
+        lines.append("")
+    return "\n".join(lines).rstrip()
 
 
 def tailor_resume(resume: str, job_description: str) -> dict:
@@ -296,6 +311,26 @@ def tailor_resume(resume: str, job_description: str) -> dict:
         merged_sections["Education"] = sections["Education"]  # facts only, untouched
 
     merged_sections["Skills"] = validated_skills
+
+    # ---- carry through any other sections verbatim ----
+    # Real root cause of a reported bug ("tailored resume scores lower
+    # than the original, repeatedly"): any section beyond these five
+    # known types — Certifications, Achievements, Publications,
+    # Leadership, Objective, or any other custom heading — was being
+    # silently dropped from the tailored output entirely. Not reworded,
+    # not kept, just gone. For a resume with a real Certifications
+    # section (AWS Certified Cloud Practitioner, etc.), that's often
+    # the single biggest content loss in the whole pipeline — far
+    # bigger than any bullet wording change — and it explains why the
+    # no-regression guardrails on bullets and skills weren't enough:
+    # they can't protect content they never see, because it was never
+    # copied into merged_sections to begin with. Carried through
+    # untouched here, the same "facts only, never touched by the model"
+    # treatment Education already gets.
+    KNOWN_SECTIONS = {"Experience", "Projects", "Education", "Skills", "Summary"}
+    for key, value in sections.items():
+        if key not in KNOWN_SECTIONS:
+            merged_sections[key] = value
 
     # ---- summary: fabrication-checked, reverted on any doubt ----
     summary_flagged = False

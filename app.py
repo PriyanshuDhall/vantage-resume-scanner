@@ -27,6 +27,8 @@ from vantage.resume_tailor import tailor_resume
 from vantage.page_fit import trim_to_fit
 from vantage.resume_export import build_single_page_resume_pdf
 from vantage.pdf_extract import extract_text_from_pdf, PdfExtractionError
+from vantage.resource_rag import generate_grounded_recommendations
+from vantage.tailor_agent import run_tailor_agent
 
 logging.basicConfig(
     level=logging.INFO,
@@ -43,71 +45,25 @@ app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
 analyze_limiter = RateLimiter(max_requests=10, window_seconds=60)
 tailor_limiter = RateLimiter(max_requests=6, window_seconds=60)
 extract_limiter = RateLimiter(max_requests=10, window_seconds=60)
-
-# Curated, verified learning resources — no LLM-invented URLs, ever.
-RESOURCE_LIBRARY = {
-    "langgraph": [
-        {"label": "LangGraph official docs", "url": "https://langchain-ai.github.io/langgraph/"},
-        {"label": "LangGraph GitHub repo", "url": "https://github.com/langchain-ai/langgraph"},
-    ],
-    "langchain": [
-        {"label": "LangChain official docs", "url": "https://python.langchain.com/docs/introduction/"},
-        {"label": "LangChain GitHub repo", "url": "https://github.com/langchain-ai/langchain"},
-    ],
-    "rag": [
-        {"label": "LangChain RAG tutorial", "url": "https://python.langchain.com/docs/tutorials/rag/"},
-    ],
-    "react native": [
-        {"label": "React Native official docs", "url": "https://reactnative.dev/docs/getting-started"},
-    ],
-    "react": [
-        {"label": "React official docs", "url": "https://react.dev/learn"},
-    ],
-    "docker": [
-        {"label": "Docker official docs", "url": "https://docs.docker.com/get-started/"},
-    ],
-    "kubernetes": [
-        {"label": "Kubernetes official docs", "url": "https://kubernetes.io/docs/tutorials/kubernetes-basics/"},
-    ],
-    "aws": [
-        {"label": "AWS free tier + docs", "url": "https://docs.aws.amazon.com/"},
-    ],
-    "fastapi": [
-        {"label": "FastAPI official docs", "url": "https://fastapi.tiangolo.com/"},
-    ],
-    "flask": [
-        {"label": "Flask official docs", "url": "https://flask.palletsprojects.com/"},
-    ],
-    "vector database": [
-        {"label": "ChromaDB docs", "url": "https://docs.trychroma.com/"},
-    ],
-    "agents": [
-        {"label": "LangGraph agent tutorial", "url": "https://langchain-ai.github.io/langgraph/tutorials/introduction/"},
-    ],
-    "sql": [
-        {"label": "PostgreSQL tutorial", "url": "https://www.postgresqltutorial.com/"},
-    ],
-    "testing": [
-        {"label": "pytest docs", "url": "https://docs.pytest.org/"},
-    ],
-}
-DEFAULT_RESOURCES = [
-    {"label": "freeCodeCamp (search tutorials)", "url": "https://www.freecodecamp.org/news/search/"},
-    {"label": "GitHub topic search", "url": "https://github.com/topics"},
-]
+# Stricter than tailor_limiter — an agent run makes up to 5 API calls
+# per request instead of 2, so it gets its own tighter budget.
+agent_limiter = RateLimiter(max_requests=3, window_seconds=60)
+# PDF export makes ZERO OpenAI calls — it's pure local fpdf2 rendering
+# of data the client already has. It previously shared tailor_limiter's
+# budget with the (expensive, LLM-calling) tailoring endpoint itself,
+# which meant testing a few tailoring attempts could exhaust the shared
+# budget and make the download button appear to silently fail for a
+# reason that had nothing to do with downloading. Its own generous,
+# separate limit — the only real cost here is CPU time for rendering.
+pdf_export_limiter = RateLimiter(max_requests=20, window_seconds=60)
 
 
-def get_resources(keywords):
-    seen, out = set(), []
-    for kw in keywords or []:
-        kw_norm = kw.strip().lower()
-        for key, links in RESOURCE_LIBRARY.items():
-            if key in kw_norm or kw_norm in key:
-                for link in links:
-                    if link["url"] not in seen:
-                        out.append(link)
-                        seen.add(link["url"])
-    return out[:4] if out else DEFAULT_RESOURCES
+def get_resources(missing_skills, project_idea=""):
+    """Thin wrapper around the RAG pipeline in vantage/resource_rag.py —
+    kept as a one-line function here so app.py's call sites don't need
+    to change shape, and so a test can patch this single seam instead of
+    reaching into the RAG module directly."""
+    return generate_grounded_recommendations(missing_skills, project_idea)
 
 
 def _client_ip():
@@ -227,7 +183,7 @@ def analyze():
     result["request_id"] = req_id
 
     if not result["integrity"]["sufficient"] and result.get("project_gap") and result.get("project_idea"):
-        result["gap_resources"] = get_resources(result.get("project_idea_keywords"))
+        result["gap_resources"] = get_resources(result.get("missing_skills"), result.get("project_idea", ""))
     else:
         result["gap_resources"] = []
 
@@ -272,7 +228,7 @@ def tailor_resume_route():
     if not integrity["sufficient"]:
         gap_resources = []
         if fit_result.get("project_gap") and fit_result.get("project_idea"):
-            gap_resources = get_resources(fit_result.get("project_idea_keywords"))
+            gap_resources = get_resources(fit_result.get("missing_skills"), fit_result.get("project_idea", ""))
         return jsonify({
             "sufficient": False,
             "integrity": integrity,
@@ -311,10 +267,58 @@ def tailor_resume_route():
     })
 
 
+@app.route("/tailor-resume/agent", methods=["POST"])
+def tailor_resume_agent_route():
+    """
+    The iterative, opt-in counterpart to /tailor-resume: tailors, then
+    re-scores its own output, and decides whether another pass is worth
+    the extra API cost — up to 3 passes. Uses the same integrity gate
+    and the exact same tailor_resume()/analyze_fit() primitives as the
+    single-pass endpoint; see vantage/tailor_agent.py for why this
+    counts as a genuine agent loop rather than "call tailor twice."
+
+    Meaningfully more expensive per request than /tailor-resume (up to
+    5 API calls vs. 2), hence its own tighter rate limit.
+    """
+    if not agent_limiter.allow(_client_ip()):
+        return jsonify({"error": "Too many agent runs in a short time. Please wait a moment and try again."}), 429
+
+    data = request.get_json(force=True, silent=True) or {}
+    resume = (data.get("resume") or "").strip()
+    job_description = (data.get("job_description") or "").strip()
+
+    if not resume or not job_description:
+        return jsonify({"error": "Resume and job description are required."}), 400
+
+    req_id = uuid.uuid4().hex[:8]
+    log.info(
+        "tailor_agent req=%s resume_fingerprint=%s resume_chars=%s jd_fingerprint=%s jd_chars=%s",
+        req_id, _fingerprint(resume), len(resume), _fingerprint(job_description), len(job_description),
+    )
+
+    try:
+        result = run_tailor_agent(resume, job_description, request_id=req_id)
+    except Exception:
+        log.exception("tailor_agent failed req=%s", req_id)
+        return jsonify({"error": "The tailoring agent is temporarily unavailable. Please try again."}), 502
+
+    if not result["sufficient"]:
+        gap_resources = []
+        if result.get("project_idea"):
+            gap_resources = get_resources(result.get("missing_skills"), result.get("project_idea", ""))
+        result["gap_resources"] = gap_resources
+        result["request_id"] = req_id
+        return jsonify(result), 200
+
+    result["extraction"] = parse_resume(resume)
+    result["request_id"] = req_id
+    return jsonify(result)
+
+
 @app.route("/tailor-resume/pdf", methods=["POST"])
 def tailor_resume_pdf():
-    if not tailor_limiter.allow(_client_ip()):
-        return jsonify({"error": "Too many requests. Please wait a moment and try again."}), 429
+    if not pdf_export_limiter.allow(_client_ip()):
+        return jsonify({"error": "Too many downloads in a short time. Please wait a moment and try again."}), 429
 
     data = request.get_json(force=True, silent=True) or {}
     tailored = data.get("tailored")

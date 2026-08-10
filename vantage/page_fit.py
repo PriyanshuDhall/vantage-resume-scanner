@@ -46,6 +46,19 @@ def _estimate_lines(tailored: dict) -> int:
         skills_text = ", ".join(skills)
         lines += 1 + max(1, -(-len(skills_text) // CHARS_PER_LINE))
 
+    # Any other section (Certifications, Achievements, etc.) — must be
+    # counted here too now that resume_tailor.py carries these through
+    # instead of dropping them, or the one-page estimate would silently
+    # under-count real content and wrongly claim a page fits when it
+    # doesn't.
+    known_sections = {"Experience", "Projects", "Education", "Skills", "Summary"}
+    for key, value in tailored.get("sections", {}).items():
+        if key in known_sections or not isinstance(value, list) or not value:
+            continue
+        lines += 1  # heading
+        for line in value:
+            lines += max(1, -(-len(str(line)) // CHARS_PER_LINE))
+
     return lines
 
 
